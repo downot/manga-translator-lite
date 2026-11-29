@@ -790,12 +790,25 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/data":
             p = task_dir / "pages.json"
             if p.is_file():
-                self._send_bytes(
-                    200,
-                    p.read_bytes(),
-                    "application/json; charset=utf-8",
-                    {"Cache-Control": "no-store"},
-                )
+                try:
+                    doc = json.loads(p.read_text(encoding="utf-8"))
+                    if isinstance(doc, dict) and isinstance(doc.get("pages"), list):
+                        for page in doc["pages"]:
+                            if not isinstance(page, dict):
+                                continue
+                            clean_rel = page.get("clean")
+                            if isinstance(clean_rel, str) and clean_rel:
+                                clean_p = sc.confine(clean_rel, task_dir)
+                                if clean_p is not None and clean_p.is_file():
+                                    page["_image_mtime"] = str(clean_p.stat().st_mtime_ns)
+                    self._send_json(200, doc, {"Cache-Control": "no-store"})
+                except Exception:
+                    self._send_bytes(
+                        200,
+                        p.read_bytes(),
+                        "application/json; charset=utf-8",
+                        {"Cache-Control": "no-store"},
+                    )
             else:
                 self._send_json(
                     200,
@@ -868,9 +881,16 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
                     if path == "/api/thumb":
                         thumb = sc.build_thumbnail(candidate, task_dir / ".thumbs", box=320)
                         if thumb is not None and thumb.is_file():
-                            self._send_bytes(200, thumb.read_bytes(), "image/jpeg")
+                            self._send_bytes(
+                                200, thumb.read_bytes(), "image/jpeg", {"Cache-Control": "no-store"}
+                            )
                             return
-                    self._send_bytes(200, candidate.read_bytes(), _IMAGE_CONTENT_TYPES[ext])
+                    self._send_bytes(
+                        200,
+                        candidate.read_bytes(),
+                        _IMAGE_CONTENT_TYPES[ext],
+                        {"Cache-Control": "no-store"},
+                    )
                     return
             self._send_error_json(404, "not_found", "Image not found")
             return

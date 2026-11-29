@@ -376,18 +376,13 @@
     }
   }
 
-  // Escape coordination with Viora host
+  // Escape only closes internal embed modals (never dismisses the host editor modal)
   window.addEventListener("keydown", function (ev) {
     if (ev.key !== "Escape") return;
     if (document.getElementById("mtl-embed-modal")) {
       ev.stopPropagation();
       closeModal();
-      return;
     }
-    if (hasActiveInternalOverlay()) {
-      return;
-    }
-    postToHost({ type: "mtl:request-close", dirty: isEditorDirty() });
   });
 
   window.addEventListener("message", function (ev) {

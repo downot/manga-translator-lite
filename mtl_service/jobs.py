@@ -661,9 +661,30 @@ class MTLPipelineBackend(PipelineBackend):
             save_workspace(ws)
 
             translations = load_translations(ws.root, target_lang)
-            # Remove stale translation keys belonging strictly to old_page
-            for old_blk in old_page.blocks:
-                translations.pop(old_blk.id, None)
+            # Remove stale translation & layout override keys belonging strictly to old_page
+            old_block_ids = {old_blk.id for old_blk in old_page.blocks}
+            for bid in old_block_ids:
+                translations.pop(bid, None)
+            if old_block_ids:
+                trans_dir = task_dir / "translations"
+                if trans_dir.is_dir():
+                    for lf in trans_dir.glob("*.layout.json"):
+                        try:
+                            ldoc = json.loads(lf.read_text(encoding="utf-8"))
+                            if isinstance(ldoc, dict):
+                                blocks_map = ldoc.get("blocks") if isinstance(ldoc.get("blocks"), dict) else ldoc
+                                changed = False
+                                for bid in old_block_ids:
+                                    if bid in blocks_map:
+                                        blocks_map.pop(bid, None)
+                                        changed = True
+                                if changed:
+                                    lf.write_text(
+                                        json.dumps(ldoc, ensure_ascii=False, indent=2),
+                                        encoding="utf-8",
+                                    )
+                        except Exception:
+                            pass
 
             translated_count = 0
             if retranslate and not new_page.no_text and new_page.blocks:
