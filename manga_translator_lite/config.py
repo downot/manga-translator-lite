@@ -33,6 +33,12 @@ class Inpainter(str, Enum):
     none = "none"
 
 
+class CoverMode(str, Enum):
+    overlay = "overlay"    # Page 0 keeps untouched original art; detected blocks get solid bg_fill="match"
+    skip = "skip"          # Page 0 skips detection/OCR/inpainting completely (no_text=True)
+    normal = "normal"      # Page 0 runs standard mask refinement & inpainting like interior pages
+
+
 class InpaintPrecision(str, Enum):
     fp32 = "fp32"
     fp16 = "fp16"
@@ -135,6 +141,14 @@ class InpainterConfig(BaseModel):
     inpainter: Inpainter = Inpainter.lama_large
     inpainting_size: int = 2048
     inpainting_precision: InpaintPrecision = InpaintPrecision.bf16
+    cover_mode: CoverMode = CoverMode.overlay
+    """Special handling for page 0 (cover), where large stylized titles over detailed
+    illustration often produce smeared patches when inpainted with LaMa:
+      - 'overlay' (default): keep untouched cover art in clean/, run detection + OCR, and
+        mark page-0 blocks with bg_fill='match' so the editor lets you keep/recolor/delete
+        each box freely with zero artwork damage.
+      - 'skip': pass page 0 through untouched (no_text=True).
+      - 'normal': inpaint page 0 identically to interior pages."""
 
 
 class TranslatorConfig(BaseModel):

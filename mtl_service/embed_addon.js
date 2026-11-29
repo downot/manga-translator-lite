@@ -202,11 +202,20 @@
     closeModal();
     var pIdx = currentPageIndex();
     var lang = getActiveLang();
+    var coverSelectHtml =
+      pIdx === 0
+        ? '<label>Cover Mode<select id="mtl-rp-cover">' +
+          '<option value="overlay">Overlay (keep cover art, solid box)</option>' +
+          '<option value="normal">Normal inpaint (erase text)</option>' +
+          '<option value="skip">Skip cover (untouched)</option>' +
+          "</select></label>"
+        : "";
     var modal = document.createElement("div");
     modal.id = "mtl-embed-modal";
     modal.innerHTML =
       '<div class="card">' +
       '<h3 style="margin:0 0 8px 0;font-size:15px;">Redo Page #' + (pIdx + 1) + ' (' + lang + ')</h3>' +
+      coverSelectHtml +
       '<label>Detector<select id="mtl-rp-det"><option value="ctd">ctd</option><option value="default">default</option><option value="dbconvnext">dbconvnext</option></select></label>' +
       '<label>Secondary Detector<select id="mtl-rp-sec"><option value="none">none</option><option value="rtdetr">rtdetr</option></select></label>' +
       '<label>OCR Engine<select id="mtl-rp-ocr"><option value="48px">48px</option><option value="32px">32px</option><option value="48px_ctc">48px_ctc</option><option value="mocr">mocr</option></select></label>' +
@@ -219,16 +228,21 @@
     document.body.appendChild(modal);
     document.getElementById("mtl-rp-cancel").onclick = closeModal;
     document.getElementById("mtl-rp-go").onclick = async function () {
+      var rpParams = {
+        detector: document.getElementById("mtl-rp-det").value,
+        secondary_detector: document.getElementById("mtl-rp-sec").value,
+        ocr: document.getElementById("mtl-rp-ocr").value
+      };
+      var coverEl = document.getElementById("mtl-rp-cover");
+      if (coverEl && coverEl.value) {
+        rpParams.cover_mode = coverEl.value;
+      }
       var payload = {
         page_index: pIdx,
         target_lang: lang,
         context_pages: parseInt(document.getElementById("mtl-rp-ctx").value || "3", 10),
         retranslate: Boolean(document.getElementById("mtl-rp-tr").checked),
-        params: {
-          detector: document.getElementById("mtl-rp-det").value,
-          secondary_detector: document.getElementById("mtl-rp-sec").value,
-          ocr: document.getElementById("mtl-rp-ocr").value
-        }
+        params: rpParams
       };
       closeModal();
       try {

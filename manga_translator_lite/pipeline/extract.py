@@ -384,16 +384,35 @@ async def _process_image(
     img_rgb, _ = load_image(pil)
     h, w = img_rgb.shape[:2]
 
+    clean_name = f"{page_idx:04d}_{os.path.splitext(os.path.basename(img_path))[0]}.png"
+    clean_rel = f"clean/{clean_name}"
+    clean_abs = os.path.join(workspace.clean_dir, clean_name)
+    os.makedirs(workspace.clean_dir, exist_ok=True)
+
+    raw_cover_mode = getattr(cfg.inpainter, "cover_mode", "normal")
+    cover_mode = (
+        str(getattr(raw_cover_mode, "value", raw_cover_mode) or "normal").lower()
+        if page_idx == 0
+        else "normal"
+    )
+    if cover_mode == "skip":
+        logger.info(f"[page {page_idx}] cover_mode=skip — preserving untouched cover as no_text")
+        _save_clean_png(img_rgb, clean_abs)
+        return Page(
+            index=page_idx,
+            name=os.path.basename(img_path),
+            size=(w, h),
+            original=os.path.basename(img_path),
+            clean=clean_rel,
+            blocks=[],
+            no_text=True,
+        )
+
     # 1. detection (optionally fused with a secondary detector to boost recall)
     # Free the previous page's inpaint-sized reserved blocks before ctd allocates its
     # (larger) detection_size activations, so peak VRAM stays flat across pages.
     _free_vram(device)
     textlines, mask_raw, mask, secondary_only = await _detect_fused(cfg, img_rgb, device, verbose)
-
-    clean_name = f"{page_idx:04d}_{os.path.splitext(os.path.basename(img_path))[0]}.png"
-    clean_rel = f"clean/{clean_name}"
-    clean_abs = os.path.join(workspace.clean_dir, clean_name)
-    os.makedirs(workspace.clean_dir, exist_ok=True)
 
     if not textlines:
         logger.info(f"[page {page_idx}] no text detected — marked as no_text, writing lossless copy")
@@ -449,6 +468,30 @@ async def _process_image(
             "without detector provenance"
         )
         text_regions = [r for r in text_regions if _source_det_indices(r)]
+
+    # Cover overlay mode (page 0): preserve the original cover illustration untouched
+    # in clean/ (zero LaMa smearing over large stylized title logos) and pre-flag each
+    # detected block with bg_fill='match' so the user can freely keep, recolor, or
+    # delete individual cover boxes in the editor.
+    if cover_mode == "overlay":
+        _save_clean_png(img_rgb, clean_abs)
+        blocks = [_serialise_block(r, page_idx, i) for i, r in enumerate(text_regions)]
+        for blk in blocks:
+            blk.bg_fill = "match"
+        logger.info(
+            f"[page {page_idx}] cover_mode=overlay → saved untouched clean {clean_rel} "
+            f"({len(blocks)} overlay block(s), 0 inpainted)"
+        )
+        return Page(
+            index=page_idx,
+            name=os.path.basename(img_path),
+            size=(w, h),
+            original=os.path.basename(img_path),
+            clean=clean_rel,
+            blocks=blocks,
+            erase_regions=[],
+            no_text=(not blocks),
+        )
 
     # 3b. Secondary-only boxes do not have reliable stroke geometry. Derive local
     # strokes conservatively; whole-box fill is opt-in. A secondary OCR result is

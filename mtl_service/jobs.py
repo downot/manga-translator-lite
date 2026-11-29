@@ -646,7 +646,10 @@ class MTLPipelineBackend(PipelineBackend):
             ):
                 await prepare_detection(cfg.detector.secondary_detector)
             await prepare_ocr(cfg.ocr.ocr, device)
-            if cfg.inpainter.inpainter != Inpainter.none:
+            raw_cm = getattr(cfg.inpainter, "cover_mode", "normal")
+            cm_val = str(getattr(raw_cm, "value", raw_cm) or "normal").lower()
+            skip_inpaint_prep = page_index == 0 and cm_val in ("overlay", "skip")
+            if cfg.inpainter.inpainter != Inpainter.none and not skip_inpaint_prep:
                 await prepare_inpainting(cfg.inpainter.inpainter, device)
 
             on_progress("redo_page", 0.25, page_index, len(ws.pages), f"Re-extracting page {page_index}")

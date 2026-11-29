@@ -809,3 +809,33 @@ def test_editor_chunked_save_and_no_store_headers(svc_env) -> None:
     assert st == 200
     assert "no-store" in (hdrs.get("Cache-Control") or "")
     assert json.loads(raw)["p0000_b000"]["text"] == "chunked edit"
+
+
+def test_cover_mode_params_and_capabilities() -> None:
+    """cover_mode supports overlay/skip/normal and maps cleanly onto Config.inpainter.cover_mode."""
+    import importlib.util
+
+    from mtl_service.params import apply_params_to_config, build_capabilities, resolve_params
+
+    caps = build_capabilities(device="cpu")
+    assert caps["cover_modes"] == ["overlay", "skip", "normal"]
+    assert caps["param_schema"]["cover_mode"]["default"] == "overlay"
+
+    p = Path(__file__).resolve().parents[1] / "manga_translator_lite" / "config.py"
+    spec = importlib.util.spec_from_file_location("mtl_cfg_cover", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    base = mod.Config()
+    assert base.inpainter.cover_mode.value == "overlay"
+
+    resolved_skip = resolve_params(override_params={"cover_mode": "skip"})
+    cfg_skip = apply_params_to_config(base, resolved_skip)
+    assert cfg_skip.inpainter.cover_mode.value == "skip"
+
+    resolved_norm = resolve_params(override_params={"cover_mode": "normal"})
+    cfg_norm = apply_params_to_config(base, resolved_norm)
+    assert cfg_norm.inpainter.cover_mode.value == "normal"
+
+    with pytest.raises(ValueError, match="cover_mode"):
+        resolve_params(override_params={"cover_mode": "invalid_mode"})

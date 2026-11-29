@@ -11,6 +11,7 @@ SUPPORTED_LANGUAGES = ["CHS", "CHT", "ENG", "JPN", "KOR", "FRA", "DEU", "ESP", "
 SUPPORTED_DETECTORS = ["ctd", "default", "dbconvnext", "craft", "paddle", "rtdetr", "none"]
 SUPPORTED_OCR_ENGINES = ["48px", "32px", "48px_ctc", "mocr"]
 SUPPORTED_PROFILES = ["manga", "magazine", "general"]
+SUPPORTED_COVER_MODES = ["overlay", "skip", "normal"]
 
 DEFAULT_PRESETS: List[Dict[str, Any]] = [
     {
@@ -92,6 +93,12 @@ PARAM_SCHEMA: Dict[str, Any] = {
         "description": "'auto', 'none', or list of language codes",
     },
     "box_scale": {"type": "number", "default": 1.0, "minimum": 0.5, "maximum": 4.0},
+    "cover_mode": {
+        "type": "string",
+        "enum": SUPPORTED_COVER_MODES,
+        "default": "overlay",
+        "description": "Page 0 cover strategy: 'overlay' (keep cover art, solid box), 'skip', or 'normal'",
+    },
     "extra": {
         "type": "object",
         "description": "Optional dotted config.toml overrides (e.g. 'detector.text_threshold': 0.2)",
@@ -110,6 +117,7 @@ _KNOWN_TOP_KEYS = {
     "use_vision",
     "reference_langs",
     "box_scale",
+    "cover_mode",
     "extra",
 }
 
@@ -184,6 +192,8 @@ def resolve_params(
         raise ValueError(f"Unsupported ocr engine: {merged['ocr']!r}")
     if "profile" in merged and merged["profile"] not in SUPPORTED_PROFILES:
         raise ValueError(f"Unsupported profile: {merged['profile']!r}")
+    if "cover_mode" in merged and merged["cover_mode"] not in SUPPORTED_COVER_MODES:
+        raise ValueError(f"Unsupported cover_mode: {merged['cover_mode']!r}")
     if "box_scale" in merged:
         bs = float(merged["box_scale"])
         if not (0.5 <= bs <= 4.0):
@@ -214,6 +224,8 @@ def apply_params_to_config(cfg: Any, params: Dict[str, Any]) -> Any:
         out.translator.profile = str(params["profile"])
     if "use_vision" in params:
         out.translator.use_vision = bool(params["use_vision"])
+    if "cover_mode" in params and hasattr(out.inpainter, "cover_mode"):
+        out.inpainter.cover_mode = type(out.inpainter.cover_mode)(params["cover_mode"])
     if "reference_langs" in params:
         rl = params["reference_langs"]
         if rl == "auto":
@@ -253,6 +265,7 @@ def build_capabilities(
         "detectors": list(SUPPORTED_DETECTORS),
         "ocr_engines": list(SUPPORTED_OCR_ENGINES),
         "profiles": list(SUPPORTED_PROFILES),
+        "cover_modes": list(SUPPORTED_COVER_MODES),
         "presets": load_presets(data_dir),
         "param_schema": PARAM_SCHEMA,
     }

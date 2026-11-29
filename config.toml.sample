@@ -139,6 +139,11 @@ inpainter = "lama_large"
 # 日  範囲 1024–2048 · 大きいほど大画像の補完がきれいだが VRAM 消費・低速 · メモリ不足なら下げ、品質重視は 2048
 inpainting_size = 2048
 
+# EN  overlay|skip|normal · special handling for page 0 (cover): overlay keeps untouched cover art and gives detected blocks solid bg_fill="match" boxes (deletable in editor), skip leaves page 0 completely untouched, normal inpaints like interior pages
+# 中  overlay|skip|normal · 封面（第 1 页）策略：overlay 保留无损原图不擦除、译文块默认带同色底覆盖（可在编辑器随时删除露出原图），skip 完全跳过封面，normal 与内页同样重绘
+# 日  overlay|skip|normal · 表紙（1ページ目）の扱い：overlay は元絵を消去せず背景塗りボックスで重ね書き（エディタで削除可）、skip は表紙を未処理で保持、normal は本文と同様に補完消去
+cover_mode = "overlay"
+
 # EN  bf16|fp16|fp32 · numeric precision; bf16/fp16 are fast and low-memory on modern GPUs, fp32 is most compatible (CPU) but slow · use bf16 on GPU, fp32 on CPU or if you see artifacts
 # 中  bf16|fp16|fp32 · 数值精度；bf16/fp16 在新 GPU 上快且省显存，fp32 兼容性最好(CPU)但慢 · GPU 用 bf16，CPU 或出现伪影时用 fp32
 # 日  bf16|fp16|fp32 · 数値精度；bf16/fp16 は新しい GPU で高速・省メモリ、fp32 は互換性最高(CPU)だが低速 · GPU は bf16、CPU やアーティファクト時は fp32

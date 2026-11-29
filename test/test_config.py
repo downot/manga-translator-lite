@@ -34,6 +34,7 @@ def test_defaults_sane():
     assert c.use_gpu is False
     assert c.detector.erase_detection_threshold == 0.0
     assert c.detector.secondary_box_fill is False
+    assert c.inpainter.cover_mode.value == "overlay"
 
 
 def test_load_sample_toml(tmp_path):
