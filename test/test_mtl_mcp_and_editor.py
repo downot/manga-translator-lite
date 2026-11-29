@@ -766,3 +766,46 @@ def test_real_mtl_pipeline_backend_contract(tmp_path: Path, monkeypatch) -> None
     ren_res = backend.render(tdir, "CHS", {}, pack_cbz=True, check=False, cancel_event=ev, on_progress=noop_prog)
     assert ren_res["rendered_pages"] == 1
     assert store.get_export_cbz(task_id, "CHS") is not None
+
+
+def test_editor_chunked_save_and_no_store_headers(svc_env) -> None:
+    """POST /api/save accepts Transfer-Encoding: chunked without Content-Length and GETs send no-store."""
+    import http.client
+
+    state, token, store, _backend = svc_env
+    cbz = _make_cbz_bytes([("01.png", b"\x89PNG-0")])
+    st, _, body = _req(
+        state,
+        "/api/tasks/upload",
+        method="POST",
+        token=token,
+        raw_body=cbz,
+        headers={"Content-Type": "application/octet-stream", "X-Filename": "chunked.cbz"},
+    )
+    assert st == 201
+    task_id = json.loads(body)["task_id"]
+    ed_tok = store.get_task(task_id)["editor_token"]
+
+    # Send a chunked POST /api/save?lang=CHS without Content-Length
+    payload = json.dumps({"p0000_b000": {"text": "chunked edit", "edited": True}}).encode("utf-8")
+    conn = http.client.HTTPConnection(state.host, state.port, timeout=10)
+    conn.putrequest("POST", f"/api/save?lang=CHS")
+    conn.putheader("X-Editor-Token", ed_tok)
+    conn.putheader("Transfer-Encoding", "chunked")
+    conn.putheader("Content-Type", "application/json")
+    conn.endheaders()
+    conn.send(f"{len(payload):x}\r\n".encode("ascii") + payload + b"\r\n0\r\n\r\n")
+    resp = conn.getresponse()
+    resp_body = resp.read()
+    conn.close()
+    assert resp.status == 200, resp_body
+
+    # Verify saved content is returned with Cache-Control: no-store
+    st, hdrs, raw = _req(
+        state,
+        "/api/translations?lang=CHS",
+        headers={"X-Editor-Token": ed_tok},
+    )
+    assert st == 200
+    assert "no-store" in (hdrs.get("Cache-Control") or "")
+    assert json.loads(raw)["p0000_b000"]["text"] == "chunked edit"

@@ -360,6 +360,45 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
         self._send_json(status, {"error": code, "message": message})
 
     def _read_body_bytes(self, max_bytes: int = 8 * 1024 * 1024) -> Optional[bytes]:
+        te = (self.headers.get("Transfer-Encoding") or "").lower()
+        if "chunked" in te:
+            chunks: list[bytes] = []
+            total = 0
+            try:
+                while True:
+                    size_line = self.rfile.readline(65536)
+                    if not size_line:
+                        self._send_error_json(400, "invalid_request", "Truncated chunked body")
+                        return None
+                    size_str = size_line.split(b";", 1)[0].strip()
+                    chunk_len = int(size_str, 16)
+                    if chunk_len < 0:
+                        raise ValueError("negative chunk size")
+                    if chunk_len == 0:
+                        # Consume trailing headers up to empty line
+                        while True:
+                            trailer = self.rfile.readline(65536)
+                            if not trailer or trailer in (b"\r\n", b"\n"):
+                                break
+                        break
+                    total += chunk_len
+                    if total > max_bytes:
+                        self._send_error_json(413, "payload_too_large", "Request body too large")
+                        return None
+                    data = self.rfile.read(chunk_len)
+                    if len(data) < chunk_len:
+                        self._send_error_json(400, "invalid_request", "Truncated chunk data")
+                        return None
+                    chunks.append(data)
+                    crlf = self.rfile.readline(65536)
+                    if crlf not in (b"\r\n", b"\n"):
+                        self._send_error_json(400, "invalid_request", "Invalid chunk terminator")
+                        return None
+            except ValueError:
+                self._send_error_json(400, "invalid_request", "Invalid chunked encoding")
+                return None
+            return b"".join(chunks)
+
         raw_cl = self.headers.get("Content-Length")
         if raw_cl is None:
             self._send_error_json(411, "length_required", "Content-Length header is required")
@@ -751,9 +790,18 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/data":
             p = task_dir / "pages.json"
             if p.is_file():
-                self._send_bytes(200, p.read_bytes(), "application/json; charset=utf-8")
+                self._send_bytes(
+                    200,
+                    p.read_bytes(),
+                    "application/json; charset=utf-8",
+                    {"Cache-Control": "no-store"},
+                )
             else:
-                self._send_json(200, {"version": 2, "task_name": task_id, "pages": []})
+                self._send_json(
+                    200,
+                    {"version": 2, "task_name": task_id, "pages": []},
+                    {"Cache-Control": "no-store"},
+                )
             return
 
         if path == "/api/translations":
@@ -768,27 +816,29 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
                     200,
                     tp.read_bytes(),
                     "application/json; charset=utf-8",
-                    {"X-Translation-Mtime": mtime},
+                    {"X-Translation-Mtime": mtime, "Cache-Control": "no-store"},
                 )
             else:
                 self._send_bytes(
                     200,
                     b"{}",
                     "application/json; charset=utf-8",
-                    {"X-Translation-Mtime": "0"},
+                    {"X-Translation-Mtime": "0", "Cache-Control": "no-store"},
                 )
             return
 
         if path == "/api/story":
             sp = task_dir / "story.txt"
             data = sp.read_bytes() if sp.is_file() else b""
-            self._send_bytes(200, data, "text/plain; charset=utf-8")
+            self._send_bytes(200, data, "text/plain; charset=utf-8", {"Cache-Control": "no-store"})
             return
 
         if path == "/api/render-report":
             rp = task_dir / "render_report.json"
             data = rp.read_bytes() if rp.is_file() else b"{}"
-            self._send_bytes(200, data, "application/json; charset=utf-8")
+            self._send_bytes(
+                200, data, "application/json; charset=utf-8", {"Cache-Control": "no-store"}
+            )
             return
 
         if path == "/api/layout":
@@ -798,7 +848,9 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
                 return
             lp = task_dir / "translations" / f"{lang}.layout.json"
             data = lp.read_bytes() if lp.is_file() else b"{}"
-            self._send_bytes(200, data, "application/json; charset=utf-8")
+            self._send_bytes(
+                200, data, "application/json; charset=utf-8", {"Cache-Control": "no-store"}
+            )
             return
 
         if path in ("/api/image", "/api/thumb"):
@@ -917,9 +969,11 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
                         sc.validate_translations_payload(payload)
                         tp = task_dir / "translations" / f"{lang}.json"
                         tp.parent.mkdir(parents=True, exist_ok=True)
-                        tp.write_text(
+                        tmp_tp = tp.with_name(f".{tp.name}.tmp.{os.getpid()}")
+                        tmp_tp.write_text(
                             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
                         )
+                        os.replace(tmp_tp, tp)
                         mtime = os.path.getmtime(tp)
                         self.svc.store.update_language_status(
                             task_id, lang, {"state": "ready_for_review"}
@@ -929,9 +983,12 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
                         )
                     else:
                         sc.validate_pages_payload(payload)
-                        (task_dir / "pages.json").write_text(
+                        pp = task_dir / "pages.json"
+                        tmp_pp = pp.with_name(f".{pp.name}.tmp.{os.getpid()}")
+                        tmp_pp.write_text(
                             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
                         )
+                        os.replace(tmp_pp, pp)
                         self._send_json(200, {"status": "success", "saved": True, "mtime": 0})
             except sc.PayloadError as exc:
                 self._send_error_json(400, "invalid_payload", str(exc))
@@ -948,9 +1005,12 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
             with self._get_save_lock():
                 tp = task_dir / "translations"
                 tp.mkdir(parents=True, exist_ok=True)
-                (tp / f"{lang}.layout.json").write_text(
+                lp = tp / f"{lang}.layout.json"
+                tmp_lp = lp.with_name(f".{lp.name}.tmp.{os.getpid()}")
+                tmp_lp.write_text(
                     json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
                 )
+                os.replace(tmp_lp, lp)
             self._send_json(200, {"status": "success"})
             return
 

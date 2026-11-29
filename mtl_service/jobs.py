@@ -495,13 +495,15 @@ class MTLPipelineBackend(PipelineBackend):
         from manga_translator_lite.pipeline.render import _render_task
 
         cfg = self._load_cfg({**params, "target_lang": target_lang})
-        self._apply_box_scale(task_dir, params)
+        if params.get("_apply_box_scale"):
+            self._apply_box_scale(task_dir, params)
         # Ensure pages.json points target_lang to requested language for render
         pages_path = task_dir / "pages.json"
         if pages_path.is_file():
             doc = json.loads(pages_path.read_text(encoding="utf-8"))
-            doc["target_lang"] = target_lang
-            pages_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+            if doc.get("target_lang") != target_lang:
+                doc["target_lang"] = target_lang
+                pages_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
 
         on_progress("render", 0.1, 0, 0, f"Rendering {target_lang}")
         with tempfile.TemporaryDirectory(prefix="mtl_render_") as tmp_dir:
@@ -1129,6 +1131,8 @@ class JobManager:
         if not sc.is_safe_lang(target_lang):
             raise ValueError(f"Invalid target_lang: {target_lang!r}")
         resolved = self._effective_params(task_id, params, persist=bool(params))
+        if params and "box_scale" in params:
+            resolved = {**resolved, "_apply_box_scale": True}
         tdir = self.store.task_dir(task_id)
         return self.submit(
             task_id=task_id,
