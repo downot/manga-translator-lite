@@ -374,6 +374,14 @@
       document.documentElement.setAttribute("data-theme", msg.theme === "light" ? "light" : "dark");
     } else if (msg.type === "mtl:check-close") {
       postToHost({ type: "mtl:close-status", dirty: isEditorDirty() });
+    } else if (msg.type === "mtl:save-and-close") {
+      waitUntilSaved(6000)
+        .then(function () {
+          postToHost({ type: "mtl:saved-and-close" });
+        })
+        .catch(function (err) {
+          postToHost({ type: "mtl:save-failed", error: err && err.message ? err.message : "Save failed" });
+        });
     }
   });
 
