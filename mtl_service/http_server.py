@@ -386,7 +386,7 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
     def _resolve_editor_task(
         self, query: Dict[str, Any]
     ) -> Optional[Tuple[str, Path, Dict[str, Any]]]:
-        token = (query.get("t") or [None])[0] or self.headers.get("X-Editor-Token")
+        token = self.headers.get("X-Editor-Token") or (query.get("t") or [None])[0]
         if not token:
             self._send_error_json(401, "unauthorized", "Missing editor task token")
             return None
