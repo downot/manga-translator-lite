@@ -5062,8 +5062,16 @@
         async function savePagesJson(updateBase = true) {
             const data = storage.currentTask.data;
             if (storage.isServer) {
-                const resp = await fetch(`api/save?t=${storage.token}`, { method: 'POST', body: JSON.stringify(data) });
-                if (!resp.ok) throw new Error('Failed to save pages.json');
+                const resp = await fetch(`api/save?t=${storage.token}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+                if (!resp.ok) {
+                    let detail = `HTTP ${resp.status}`;
+                    try { const err = await resp.json(); if (err && err.message) detail = err.message; } catch (_) {}
+                    throw new Error(`Failed to save pages.json (${detail})`);
+                }
             } else {
                 if (!storage.currentTask.pagesJsonHandle) {
                     storage.currentTask.pagesJsonHandle = await storage.currentTask.handle.getFileHandle('pages.json', { create: true });
@@ -6452,6 +6460,9 @@
             if (editorReadOnly()) return;
             elements.statusLoader.style.display = 'block';
             try {
+                if (typeof window.__mtlFlushGeometry === 'function') {
+                    await window.__mtlFlushGeometry();
+                }
                 await storage.saveTranslations();
                 // Unresolved conflicts (collab2) leave blocks dirty — keep the Save button
                 // live so the user can re-save after resolving, instead of looking clean.
@@ -7034,11 +7045,37 @@
             b.font_size = Math.max(12, Math.round((b.bbox[3] || 20) * 0.6));
             return b;
         }
-        function persistGeometry() {
-            savePagesJson(false)
-                .then(saveCurrentLayoutOverlay)
-                .catch(e => showToast('Save failed: ' + e.message));
+        let _geomSaveChain = Promise.resolve();
+        let _geomDirty = false;
+        let _geomPendingCount = 0;
+        function _runGeometrySave() {
+            _geomPendingCount++;
+            const run = _geomSaveChain.then(async () => {
+                await savePagesJson(false);
+                await saveCurrentLayoutOverlay();
+            });
+            _geomSaveChain = run.catch(() => {});
+            return run.then(() => {
+                _geomPendingCount = Math.max(0, _geomPendingCount - 1);
+                if (_geomPendingCount === 0) _geomDirty = false;
+            }, (err) => {
+                _geomPendingCount = Math.max(0, _geomPendingCount - 1);
+                throw err;
+            });
         }
+        function persistGeometry() {
+            _geomDirty = true;
+            return _runGeometrySave().catch(e => showToast('Save failed: ' + e.message, 'error'));
+        }
+        window.__mtlIsGeometryDirty = function () {
+            return _geomDirty || _geomPendingCount > 0;
+        };
+        window.__mtlFlushGeometry = async function () {
+            await _geomSaveChain;
+            if (_geomDirty) {
+                await _runGeometrySave();
+            }
+        };
         // Background fill is a small palette, mirroring the font-color picker: transparent
         // and white are always offered; every other choice is a real color sampled from
         // this task's blocks — far more reliable than the per-block auto-estimate.

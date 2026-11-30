@@ -68,6 +68,9 @@
     if (saveBtn && saveBtn.classList.contains("unsaved")) {
       return true;
     }
+    if (typeof window.__mtlIsGeometryDirty === "function" && window.__mtlIsGeometryDirty()) {
+      return true;
+    }
     return false;
   }
 
@@ -102,25 +105,33 @@
   }
 
   function waitUntilSaved(timeoutMs) {
-    return new Promise(function (resolve, reject) {
-      var saveBtn = document.getElementById("btn-save");
-      if (!saveBtn || !saveBtn.classList.contains("unsaved")) {
-        resolve();
-        return;
-      }
-      if (!saveBtn.disabled) {
-        saveBtn.click();
-      }
-      var start = Date.now();
-      var timer = setInterval(function () {
-        if (!saveBtn.classList.contains("unsaved")) {
-          clearInterval(timer);
+    var geomPromise =
+      typeof window.__mtlFlushGeometry === "function"
+        ? Promise.resolve().then(function () {
+            return window.__mtlFlushGeometry();
+          })
+        : Promise.resolve();
+    return geomPromise.then(function () {
+      return new Promise(function (resolve, reject) {
+        var saveBtn = document.getElementById("btn-save");
+        if (!saveBtn || !saveBtn.classList.contains("unsaved")) {
           resolve();
-        } else if (Date.now() - start > (timeoutMs || 6000)) {
-          clearInterval(timer);
-          reject(new Error("Timed out waiting for translations to save"));
+          return;
         }
-      }, 50);
+        if (!saveBtn.disabled) {
+          saveBtn.click();
+        }
+        var start = Date.now();
+        var timer = setInterval(function () {
+          if (!saveBtn.classList.contains("unsaved")) {
+            clearInterval(timer);
+            resolve();
+          } else if (Date.now() - start > (timeoutMs || 6000)) {
+            clearInterval(timer);
+            reject(new Error("Timed out waiting for translations to save"));
+          }
+        }, 50);
+      });
     });
   }
 

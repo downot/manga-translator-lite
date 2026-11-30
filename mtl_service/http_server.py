@@ -1003,6 +1003,10 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
                         )
                     else:
                         sc.validate_pages_payload(payload)
+                        # Strip transient cache-buster fields injected by /api/data
+                        for pg in payload.get("pages") or []:
+                            if isinstance(pg, dict):
+                                pg.pop("_image_mtime", None)
                         pp = task_dir / "pages.json"
                         tmp_pp = pp.with_name(f".{pp.name}.tmp.{os.getpid()}")
                         tmp_pp.write_text(
