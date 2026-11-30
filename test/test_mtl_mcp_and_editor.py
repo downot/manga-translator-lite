@@ -529,10 +529,12 @@ def test_embedded_editor_routes_injection_save_and_job_isolation(svc_env) -> Non
     assert st == 200 and json.loads(me_body)["authenticated"] is False
     st, _, _ = _req(state, f"/api/tasks?t={t1['editor_token']}", token=token)
     assert st == 404
+    st, _, _ = _req(state, "/api/tasks", token=token, headers={"X-Editor-Token": t1["editor_token"]})
+    assert st == 404
     st, _, _ = _req(state, f"/api/collab/presence?t={t1['editor_token']}")
     assert st == 200
     st, _, _ = _req(state, f"/api/collab/stream?t={t1['editor_token']}")
-    assert st == 200
+    assert st == 204
 
     # Real editor.html endpoints: /api/story/save, /api/layout/save, /api/page/delete
     st, _, _ = _req(
@@ -756,6 +758,22 @@ def test_real_mtl_pipeline_backend_contract(tmp_path: Path, monkeypatch) -> None
     assert captured_contexts == [["テスト0 => 译:テスト0"]]
     saved_tr = load_translations(str(tdir), "CHS")
     assert saved_tr["p0001_b000"].profile == "manga"
+
+    # 2b. Reorder page 1 -> page 0, then redo page 0: must NOT collide with page 1's p0000_b000 translation
+    pages_doc = json.loads((tdir / "pages.json").read_text(encoding="utf-8"))
+    pages_doc["pages"] = [pages_doc["pages"][1], pages_doc["pages"][0]]
+    (tdir / "pages.json").write_text(json.dumps(pages_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    redo_reordered = backend.redo_page(
+        tdir, 0, "CHS", {"profile": "manga"}, context_pages=2, retranslate=True, cancel_event=ev, on_progress=noop_prog
+    )
+    assert redo_reordered["translated_blocks"] == 1
+    ws_after = json.loads((tdir / "pages.json").read_text(encoding="utf-8"))
+    p0_id = ws_after["pages"][0]["blocks"][0]["id"]
+    p1_id = ws_after["pages"][1]["blocks"][0]["id"]
+    assert p0_id != p1_id, f"block ID collision after reorder+redo: {p0_id}"
+    tr_after = load_translations(str(tdir), "CHS")
+    assert tr_after[p1_id].text == "译:テスト0"
+    assert tr_after[p0_id].text == "译:テスト0" or tr_after[p0_id].text != ""
 
     # 3. Real reclean_page in-process (verifies clean.bak.001 backup + inpainting without reclean.py)
     rc_res = backend.reclean_page(tdir, 0, {}, redetect=True, cancel_event=ev, on_progress=noop_prog)

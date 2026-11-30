@@ -494,9 +494,11 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
             self._handle_editor_get(path, query)
             return
 
-        # Prevent editor.html startup probe (/api/tasks with ?t= or Referer /editor) from
+        # Prevent editor.html startup probe (/api/tasks with ?t= or X-Editor-Token) from
         # switching into multi-task sidebar mode even when behind an auth-injecting proxy.
-        if path == "/api/tasks" and ("t" in query or "super" in query):
+        if path == "/api/tasks" and (
+            self.headers.get("X-Editor-Token") or "t" in query or "super" in query
+        ):
             self._send_error_json(404, "not_found", "Multi-task list disabled in single-book editor")
             return
 
@@ -896,7 +898,9 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/capabilities":
-            self._send_json(200, {"pipeline": sc.pipeline_available(), "embed": True})
+            # mtl_service manages single-book pipeline actions via /api/editor/* and MCP,
+            # not the legacy CLI /api/pipeline/run endpoint.
+            self._send_json(200, {"pipeline": False, "embed": True})
             return
 
         if path == "/api/config":
@@ -916,13 +920,11 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/collab/stream":
-            sse_msg = b'data: {"type":"presence","users":[]}\n\n'
-            self._send_bytes(
-                200,
-                sse_msg,
-                "text/event-stream; charset=utf-8",
-                {"Cache-Control": "no-cache"},
-            )
+            # 204 No Content tells browser EventSource to stop reconnecting cleanly
+            # in single-user managed mode (avoids 3-second infinite reconnect loops).
+            self.send_response(204)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
             return
 
         if path == "/api/editor/job":
@@ -1065,9 +1067,19 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
                         self._send_error_json(400, "invalid_request", "Invalid page index")
                         return
                     pages.pop(page_index)
-                    pages_path.write_text(
+                    remaining_ids = set()
+                    for idx, pg in enumerate(pages):
+                        if isinstance(pg, dict):
+                            pg["index"] = idx
+                            for blk in pg.get("blocks") or []:
+                                if isinstance(blk, dict) and blk.get("id"):
+                                    remaining_ids.add(blk["id"])
+                    block_ids -= remaining_ids
+                    tmp_pp = pages_path.with_name(f".{pages_path.name}.tmp.{os.getpid()}")
+                    tmp_pp.write_text(
                         json.dumps(pages_data, ensure_ascii=False, indent=2), encoding="utf-8"
                     )
+                    os.replace(tmp_pp, pages_path)
                     result["page_removed"] = True
 
                 if clean_name and "/" not in clean_name and "\\" not in clean_name:
@@ -1080,13 +1092,23 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
                 trans_dir = task_dir / "translations"
                 if block_ids and trans_dir.is_dir():
                     for f in trans_dir.iterdir():
-                        if f.suffix != ".json" or f.name.endswith(".layout.json") or not f.is_file():
+                        if f.suffix != ".json" or not f.is_file():
                             continue
                         try:
                             data = json.loads(f.read_text(encoding="utf-8"))
                         except Exception:
                             continue
                         if not isinstance(data, dict):
+                            continue
+                        if f.name.endswith(".layout.json"):
+                            blocks_map = data.get("blocks") if isinstance(data.get("blocks"), dict) else data
+                            removed = [bid for bid in block_ids if bid in blocks_map]
+                            if removed:
+                                for bid in removed:
+                                    blocks_map.pop(bid, None)
+                                f.write_text(
+                                    json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+                                )
                             continue
                         removed = [bid for bid in block_ids if bid in data]
                         if removed:
@@ -1195,8 +1217,10 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
             mask = np.zeros((h, w), dtype=np.uint8)
             mask[y:y2, x:x2] = 255
 
-            cfg = Config.load(None)
-            cfg.inpainter.inpainter = Inpainter.lama_large
+            cfg_file = self.svc.store.data_dir / "config.toml"
+            cfg = Config.load(str(cfg_file) if cfg_file.is_file() else None)
+            if cfg.inpainter.inpainter == Inpainter.none:
+                cfg.inpainter.inpainter = Inpainter.lama_large
             device = self.svc.device_probe()
             if device not in ("cuda", "mps"):
                 device = "cpu"
@@ -1212,11 +1236,15 @@ class MTLRequestHandler(http.server.BaseHTTPRequestHandler):
                     device=device,
                 )
 
+            gpu_pool = getattr(getattr(self.svc, "jobs", None), "_gpu_pool", None)
             with self._get_save_lock():
                 undo_dir = task_dir / ".inpaint_undo"
                 undo_dir.mkdir(exist_ok=True)
                 shutil.copy2(img_path, undo_dir / f"{img_path.parent.name}__{img_path.name}")
-                result = asyncio.run(_run())
+                if gpu_pool is not None:
+                    result = gpu_pool.submit(lambda: asyncio.run(_run())).result()
+                else:
+                    result = asyncio.run(_run())
                 out = Image.fromarray(result)
                 save_kwargs: Dict[str, Any] = {}
                 if fmt == "JPEG" or ext in (".jpg", ".jpeg"):

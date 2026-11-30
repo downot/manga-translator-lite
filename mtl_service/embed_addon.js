@@ -138,7 +138,7 @@
   function injectStyles() {
     var style = document.createElement("style");
     style.textContent = [
-      "#sidebar-tasks-section, #btn-open, #btn-merge, #merge-controls, #btn-privacy, #auth-badge, header .logo { display: none !important; }",
+      "#sidebar-tasks-section, #tab-pipeline, #btn-open, #btn-merge, #merge-controls, #btn-privacy, #auth-badge, header .logo { display: none !important; }",
       "body.privacy-blurred .canvas-container, body.privacy-blurred .editor-panel, body.privacy-blurred main { filter: none !important; }",
       "header { height: 40px !important; min-height: 40px !important; padding: 0 10px !important; gap: 6px !important; }",
       "header .header-left { gap: 8px !important; flex: 0 0 auto; }",
@@ -414,13 +414,28 @@
     }
   });
 
+  function ensureRequestedLangOption() {
+    if (!requestedLang) return;
+    var sel = document.getElementById("target-lang-select");
+    if (!sel) return;
+    for (var i = 0; i < sel.options.length; i++) {
+      if (sel.options[i].value === requestedLang) return;
+    }
+    var opt = document.createElement("option");
+    opt.value = requestedLang;
+    opt.textContent = requestedLang;
+    sel.appendChild(opt);
+  }
+
   injectStyles();
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () {
+      ensureRequestedLangOption();
       mountBar();
       postToHost({ type: "mtl:ready", lang: getActiveLang() });
     });
   } else {
+    ensureRequestedLangOption();
     mountBar();
     postToHost({ type: "mtl:ready", lang: getActiveLang() });
   }

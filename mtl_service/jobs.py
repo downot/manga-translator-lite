@@ -657,12 +657,31 @@ class MTLPipelineBackend(PipelineBackend):
             # Preserve chapter marker from old page
             new_page.chapter_start = old_page.chapter_start
             new_page.chapter_name = old_page.chapter_name
+
+            # Guard against block-ID collisions after page reordering or deletion:
+            # _process_image names blocks p{page_index:04d}_b{i:03d}, which may already
+            # belong to another page that used to occupy page_index.
+            other_ids = {
+                blk.id
+                for idx, p in enumerate(ws.pages)
+                if idx != page_index
+                for blk in p.blocks
+            }
+            if any(blk.id in other_ids for blk in new_page.blocks):
+                nonce = secrets.token_hex(3)
+                for b_idx, blk in enumerate(new_page.blocks):
+                    cand = f"p{page_index:04d}_{nonce}_b{b_idx:03d}"
+                    while cand in other_ids:
+                        nonce = secrets.token_hex(3)
+                        cand = f"p{page_index:04d}_{nonce}_b{b_idx:03d}"
+                    blk.id = cand
+
             ws.pages[page_index] = new_page
             save_workspace(ws)
 
             translations = load_translations(ws.root, target_lang)
             # Remove stale translation & layout override keys belonging strictly to old_page
-            old_block_ids = {old_blk.id for old_blk in old_page.blocks}
+            old_block_ids = {old_blk.id for old_blk in old_page.blocks} - other_ids
             for bid in old_block_ids:
                 translations.pop(bid, None)
             if old_block_ids:

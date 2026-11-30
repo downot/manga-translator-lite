@@ -5107,6 +5107,7 @@
             let insertAt = before - 1;
             if (insertAt > start) insertAt -= count;
             pages.splice(insertAt, 0, ...moved);
+            pages.forEach((p, idx) => { p.index = idx; });
             return { ok: true, changed: true, insertAt };
         }
 
@@ -8368,7 +8369,10 @@
             if (_sfxBackend === 'server') {
                 _sfxSaveTimer = setTimeout(async () => {
                     try {
-                        const r = await fetch('api/sfx-dict/save', {
+                        const sfxSaveUrl = storage.token
+                            ? `api/sfx-dict/save?t=${encodeURIComponent(storage.token)}`
+                            : 'api/sfx-dict/save';
+                        const r = await fetch(sfxSaveUrl, {
                             method: 'POST', headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify(payload), credentials: 'same-origin',
                         });
