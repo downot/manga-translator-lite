@@ -22,7 +22,7 @@ from ..utils import get_logger
 from .schema import (
     Block, Page, Workspace, Translation,
     discover_tasks, load_workspace, load_translations, save_translations, get_translations_dir,
-    safe_workspace_path, apply_layout_overrides, load_glossary, load_render_report,
+    safe_workspace_path, apply_layout_overrides, load_glossary, save_glossary, load_render_report,
 )
 
 logger = get_logger('translate')
@@ -109,6 +109,15 @@ def _format_glossary_context(glossary: dict, target_lang: str) -> str:
     return "\n".join(lines)
 
 
+def _term_in_source(term: str, source: str) -> bool:
+    """Substring match for CJK/kana terms, word-boundary match for ASCII/Latin terms."""
+    if not term or not source:
+        return False
+    if term.isascii():
+        return re.search(rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])", source) is not None
+    return term in source
+
+
 def _glossary_violations(
     blocks_by_id: dict[str, Block],
     translations: dict[str, Translation],
@@ -131,7 +140,7 @@ def _glossary_violations(
             continue
         for bid, block in blocks_by_id.items():
             source = block.text or block.ocr_text or ""
-            if source_term not in source:
+            if not _term_in_source(source_term, source):
                 continue
             t = translations.get(bid)
             current = t.text if t else ""
@@ -143,6 +152,81 @@ def _glossary_violations(
                     f"{source_term!r} must be rendered as {expected!r} ({rule})",
                 ))
     return out
+
+
+async def _ensure_glossary(
+    workspace: Workspace,
+    translator,
+    existing_glossary: dict,
+    target_lang: str,
+    enabled: bool = True,
+) -> dict:
+    """Auto-extract canonical proper nouns (characters, places, orgs) into glossary.json.
+
+    Never overwrites existing manual entries or existing target_lang mappings.
+    Only runs when enabled and glossary.json has no entries for target_lang yet.
+    """
+    glossary = dict(existing_glossary) if isinstance(existing_glossary, dict) else {}
+    if not enabled or not hasattr(translator, "extract_glossary"):
+        return glossary
+
+    # If glossary already defines mappings for this target_lang (manual or previously extracted), reuse it.
+    already_has_lang = any(
+        isinstance(v, dict)
+        and (
+            v.get("rule") == "no_translate"
+            or bool(str(v.get(target_lang, v.get("target", v.get("text", "")))).strip())
+        )
+        for v in glossary.values()
+    )
+    if already_has_lang:
+        return glossary
+
+    script = _build_story_script(workspace)
+    if not script:
+        return glossary
+
+    try:
+        logger.info(f"[task: {workspace.task_name}] Extracting proper-noun glossary for {target_lang}...")
+        extracted = await translator.extract_glossary(script)
+    except Exception as exc:
+        logger.warning(f"[task: {workspace.task_name}] Auto-glossary extraction failed: {exc}")
+        return glossary
+
+    if not extracted:
+        return glossary
+
+    added = 0
+    for src, info in extracted.items():
+        if not isinstance(info, dict):
+            continue
+        tgt = str(info.get("target", "")).strip()
+        if not tgt or len(src) < 2 or not _term_in_source(src, script):
+            continue
+        prev = glossary.get(src)
+        if isinstance(prev, dict):
+            if prev.get("rule") == "no_translate" or str(prev.get(target_lang, "")).strip():
+                continue
+            merged = dict(prev)
+            merged[target_lang] = tgt
+            glossary[src] = merged
+            added += 1
+        else:
+            glossary[src] = {
+                target_lang: tgt,
+                "rule": "fixed",
+                "category": str(info.get("category") or "term"),
+                "auto": True,
+            }
+            added += 1
+
+    if added:
+        try:
+            save_glossary(workspace.root, glossary)
+            logger.info(f"[task: {workspace.task_name}] Auto-generated glossary.json with {added} proper noun(s) for {target_lang}")
+        except Exception as exc:
+            logger.warning(f"[task: {workspace.task_name}] Failed to save glossary.json: {exc}")
+    return glossary
 
 
 def _report_block_map(report: dict) -> dict:
@@ -570,6 +654,18 @@ async def _translate_task(
             all_items.append(TranslationItem(id=blk.id, text=blk.text, **item_kwargs))
 
     if all_items:
+        if cfg.translator.provider != LLMProvider.none:
+            glossary = await _ensure_glossary(
+                workspace,
+                translator,
+                glossary,
+                workspace.target_lang,
+                enabled=bool(getattr(cfg.translator, "auto_glossary", True)),
+            )
+            glossary_context = _format_glossary_context(glossary, workspace.target_lang)
+            if glossary_context and hasattr(translator, "set_glossary_context"):
+                translator.set_glossary_context(glossary_context)
+
         chapters, story_contexts = await _story_contexts_by_chapter(workspace, translator, story_description)
 
         total_blocks = sum(len(p.blocks) for p in workspace.pages)

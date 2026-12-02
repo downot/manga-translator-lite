@@ -232,6 +232,11 @@ max_retries = 3
 # 日  範囲 1–8 · 同時に並行翻訳するタスク（作品）数；単一タスクは分割されず各自が全ページ文脈を保持 · 1=逐次；クラウド LLM は 3–5 で時間短縮、プロバイダのレート制限内に；ローカル/GPU はほぼ効果なし
 concurrency = 1
 
+# EN  true|false · auto-extract character/place/organization names from the full script into glossary.json before translating so transliterations stay consistent across all pages
+# 中  true|false · 翻译前自动从全本 OCR 文本中提取人物名、地名、组织名等专有名词写入 glossary.json 并全局锁定，避免同一人名出现多种音译
+# 日  true|false · 翻訳前に全ページのテキストから人名・地名・組織名などの固有名詞を自動抽出し glossary.json に固定して表記揺れを防止
+auto_glossary = true
+
 [render]
 # EN  path to a font file covering your target language · wrong/missing glyphs render as tofu (□) · use a CJK font for CHS/JPN/KOR, a Latin font for ENG
 # 中  覆盖目标语言的字体文件路径 · 缺字会渲染成豆腐块(□) · CHS/JPN/KOR 用 CJK 字体，ENG 用拉丁字体

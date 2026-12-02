@@ -363,6 +363,16 @@ def load_glossary(root: str) -> dict:
         return {}
 
 
+def save_glossary(root: str, glossary: dict) -> str:
+    os.makedirs(root, exist_ok=True)
+    path = get_glossary_path(root)
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(glossary, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+    return path
+
+
 def safe_workspace_path(root: str, rel: str) -> Optional[str]:
     """Resolve a workspace-relative path under ``root``.
 

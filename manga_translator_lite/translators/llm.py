@@ -166,6 +166,75 @@ GLOSSARY_REPAIR_USER_PROMPT_HEADER = (
     "Glossary:\n{glossary}\n\n"
 )
 
+GLOSSARY_EXTRACT_SYSTEM_PROMPT = (
+    "You are a professional {profile} terminology and localization lead. "
+    "Read the source script and extract a concise, canonical proper-noun glossary "
+    "for translation into {to_lang}, so every character name, nickname, place, "
+    "school/organization, and recurring special term uses ONE consistent translation "
+    "throughout the entire work. Output strict JSON only."
+)
+
+GLOSSARY_EXTRACT_USER_PROMPT = (
+    "Extract ONLY genuine proper nouns from the source script below that need a single "
+    "consistent translation in {to_lang}:\n"
+    "- Character names, surnames, given names, and recurring nicknames (especially kana/foreign names that could be transliterated multiple ways)\n"
+    "- Place names, schools, clubs, organizations, brands, and recurring special terms/techniques\n"
+    "- DO NOT include common words, pronouns, standalone honorifics (e.g. さん/くん/ちゃん/先輩), greetings, or sound effects/SFX.\n"
+    "- Each source key MUST appear verbatim in the source script (at least 2 characters long).\n"
+    "- Pick ONE natural, canonical {to_lang} rendering for each term.\n\n"
+    "Return ONLY a JSON object mapping each source term to an object with keys "
+    "\"target\" (string) and \"category\" (\"character\" | \"place\" | \"org\" | \"term\"). "
+    "If no proper nouns exist, return {{}}.\n\n"
+    "Source script:\n{script}"
+)
+
+_GLOSSARY_VALID_CATEGORIES = {"character", "place", "org", "term"}
+
+
+def parse_glossary_json(raw: str, max_entries: int = 80) -> dict[str, dict[str, str]]:
+    """Parse strict or fenced JSON from an LLM glossary extraction response."""
+    if not raw or not isinstance(raw, str):
+        return {}
+    text = raw.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+    if fence:
+        text = fence.group(1)
+    else:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end > start:
+            text = text[start:end + 1]
+    try:
+        parsed = json.loads(text)
+    except Exception:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    for raw_k, raw_v in parsed.items():
+        if len(out) >= max_entries:
+            break
+        src = str(raw_k or "").strip()
+        if len(src) < 2 or len(src) > 64:
+            continue
+        # Reject pure punctuation/digits/whitespace
+        if not any(ch.isalpha() for ch in src):
+            continue
+        if isinstance(raw_v, dict):
+            tgt = str(raw_v.get("target") or raw_v.get("text") or "").strip()
+            cat = str(raw_v.get("category") or "term").strip().lower()
+        elif isinstance(raw_v, str):
+            tgt = raw_v.strip()
+            cat = "term"
+        else:
+            continue
+        if not tgt or len(tgt) > 64:
+            continue
+        if cat not in _GLOSSARY_VALID_CATEGORIES:
+            cat = "term"
+        out[src] = {"target": tgt, "category": cat}
+    return out
+
 
 
 @dataclass
@@ -592,6 +661,25 @@ class LLMTranslator:
         if self.cfg.provider == LLMProvider.gemini:
             return await self._request_gemini(prompt, system_prompt=system_prompt)
         return ""
+
+    async def extract_glossary(self, script: str, max_chars: int = 24000) -> dict[str, dict[str, str]]:
+        """Extract canonical character/place/organization proper-noun translations from script."""
+        if not script or not script.strip() or self.cfg.provider == LLMProvider.none:
+            return {}
+        profile = str(getattr(self.cfg.profile, "value", self.cfg.profile))
+        trimmed = script.strip()
+        if len(trimmed) > max_chars:
+            trimmed = trimmed[:max_chars]
+        prompt = GLOSSARY_EXTRACT_USER_PROMPT.format(
+            to_lang=self.target_human,
+            script=trimmed,
+        )
+        system_prompt = GLOSSARY_EXTRACT_SYSTEM_PROMPT.format(
+            profile=profile,
+            to_lang=self.target_human,
+        )
+        raw = await self._request_custom(prompt, system_prompt)
+        return parse_glossary_json(raw)
 
     async def translate(self, items: Sequence[TranslationItem], add_context: bool = True) -> None:
         """Translate items in place by batching them."""

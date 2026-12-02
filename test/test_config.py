@@ -35,6 +35,7 @@ def test_defaults_sane():
     assert c.detector.erase_detection_threshold == 0.0
     assert c.detector.secondary_box_fill is False
     assert c.inpainter.cover_mode.value == "overlay"
+    assert c.translator.auto_glossary is True
 
 
 def test_load_sample_toml(tmp_path):

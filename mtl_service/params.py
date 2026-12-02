@@ -87,6 +87,11 @@ PARAM_SCHEMA: Dict[str, Any] = {
     "ocr": {"type": "string", "enum": SUPPORTED_OCR_ENGINES, "default": "48px"},
     "profile": {"type": "string", "enum": SUPPORTED_PROFILES, "default": "manga"},
     "use_vision": {"type": "boolean", "default": False},
+    "auto_glossary": {
+        "type": "boolean",
+        "default": True,
+        "description": "Auto-extract character/place/organization names into glossary.json before translating for consistent naming",
+    },
     "reference_langs": {
         "type": ["string", "array"],
         "default": "auto",
@@ -115,6 +120,7 @@ _KNOWN_TOP_KEYS = {
     "ocr",
     "profile",
     "use_vision",
+    "auto_glossary",
     "reference_langs",
     "box_scale",
     "cover_mode",
@@ -224,6 +230,8 @@ def apply_params_to_config(cfg: Any, params: Dict[str, Any]) -> Any:
         out.translator.profile = str(params["profile"])
     if "use_vision" in params:
         out.translator.use_vision = bool(params["use_vision"])
+    if "auto_glossary" in params and hasattr(out.translator, "auto_glossary"):
+        out.translator.auto_glossary = bool(params["auto_glossary"])
     if "cover_mode" in params and hasattr(out.inpainter, "cover_mode"):
         out.inpainter.cover_mode = type(out.inpainter.cover_mode)(params["cover_mode"])
     if "reference_langs" in params:

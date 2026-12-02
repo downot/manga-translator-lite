@@ -199,6 +199,10 @@ class TranslatorConfig(BaseModel):
     language that has been human-reviewed, i.e. has a .reviewed marker); [] = off
     (no reference); ["CHS", ...] = reference exactly these language codes. The
     referenced languages are only read, never modified."""
+    auto_glossary: bool = True
+    """Automatically extract character names, places, organizations, and recurring
+    proper nouns from the full OCR script before translating, lock their canonical
+    translations into glossary.json, and enforce consistency across all pages."""
 
 
 class RenderConfig(BaseModel):

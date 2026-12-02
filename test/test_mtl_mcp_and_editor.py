@@ -857,3 +857,75 @@ def test_cover_mode_params_and_capabilities() -> None:
 
     with pytest.raises(ValueError, match="cover_mode"):
         resolve_params(override_params={"cover_mode": "invalid_mode"})
+
+
+def test_auto_glossary_extraction_and_boundary_matching(tmp_path) -> None:
+    """Auto-glossary parses fenced JSON, filters 1-char noise, preserves manual entries, and matches ASCII word boundaries."""
+    from manga_translator_lite.pipeline.schema import Block, Page, Translation, Workspace, load_glossary
+    from manga_translator_lite.pipeline.translate import (
+        _ensure_glossary,
+        _glossary_violations,
+        _term_in_source,
+    )
+    from manga_translator_lite.translators.llm import parse_glossary_json
+
+    parsed = parse_glossary_json(
+        '```json\n{"アリス": {"target": "爱丽丝", "category": "character"}, '
+        '"あ": {"target": "啊", "category": "term"}, '
+        '"桜ヶ丘": {"target": "樱丘", "category": "place"}}\n```'
+    )
+    assert parsed == {
+        "アリス": {"target": "爱丽丝", "category": "character"},
+        "桜ヶ丘": {"target": "樱丘", "category": "place"},
+    }
+
+    assert _term_in_source("Al", "Hey Al, wait!") is True
+    assert _term_in_source("Al", "Always wait!") is False
+    assert _term_in_source("アリス", "アリスちゃん来て！") is True
+
+    ws = Workspace(
+        root=str(tmp_path),
+        target_lang="CHS",
+        task_name="t1",
+        pages=[
+            Page(
+                index=0,
+                name="01.png",
+                size=(100, 100),
+                original="01.png",
+                clean="clean/01.png",
+                blocks=[
+                    Block(
+                        id="p0000_b000",
+                        text="アリスは桜ヶ丘に住んでいる",
+                        bbox=[0, 0, 10, 10],
+                        polygon=[[0, 0], [10, 0], [10, 10], [0, 10]],
+                        lines=[],
+                    )
+                ],
+            )
+        ],
+    )
+
+    class _FakeExtractor:
+        async def extract_glossary(self, script: str):
+            return {
+                "アリス": {"target": "爱丽丝", "category": "character"},
+                "桜ヶ丘": {"target": "樱丘", "category": "place"},
+                "存在しない": {"target": "不存在", "category": "term"},
+            }
+
+    g = asyncio.run(_ensure_glossary(ws, _FakeExtractor(), {}, "CHS", enabled=True))
+    assert g["アリス"]["CHS"] == "爱丽丝"
+    assert g["アリス"]["rule"] == "fixed"
+    assert g["桜ヶ丘"]["CHS"] == "樱丘"
+    assert "存在しない" not in g
+    assert load_glossary(str(tmp_path))["アリス"]["CHS"] == "爱丽丝"
+
+    # Violations catch drifted transliteration "阿丽丝"
+    blocks_by_id = {"p0000_b000": ws.pages[0].blocks[0]}
+    drifted = {"p0000_b000": Translation(text="阿丽丝住在樱丘")}
+    violations = _glossary_violations(blocks_by_id, drifted, g, "CHS")
+    assert len(violations) == 1
+    assert violations[0][0] == "p0000_b000"
+    assert "爱丽丝" in violations[0][3]
