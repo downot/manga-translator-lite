@@ -159,3 +159,20 @@ def test_render_report_and_glossary_helpers_round_trip(tmp_path):
     glossary_path = tmp_path / "glossary.json"
     glossary_path.write_text('{"先輩":{"rule":"fixed","CHS":"学长"}}', encoding="utf-8")
     assert schema.load_glossary(str(tmp_path))["先輩"]["CHS"] == "学长"
+
+
+def test_load_translations_ignores_non_dict_entries(tmp_path):
+    """Non-dict values (e.g. a layout file's ``"version": 1``) must never raise
+    ``'int' object has no attribute 'get'``."""
+    tdir = tmp_path / "translations"
+    tdir.mkdir()
+    (tdir / "CHS.json").write_text(
+        '{"version": 1, "p0000_b000": {"text": "你好", "edited": true}, "p0000_b001": "纯文本"}',
+        encoding="utf-8",
+    )
+    loaded = schema.load_translations(str(tmp_path), "CHS")
+    assert "version" not in loaded
+    assert loaded["p0000_b000"].text == "你好"
+    assert loaded["p0000_b000"].edited is True
+    assert loaded["p0000_b001"].text == "纯文本"
+    assert schema.Translation.from_dict(1).text == ""

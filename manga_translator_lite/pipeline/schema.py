@@ -60,6 +60,10 @@ class Translation:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Translation":
+        if isinstance(data, str):
+            return cls(text=data)
+        if not isinstance(data, dict):
+            return cls()
         return cls(
             text=str(data.get("text", "")),
             edited=bool(data.get("edited", False)),
@@ -272,7 +276,13 @@ def load_translations(root: str, lang: str) -> Dict[str, Translation]:
     try:
         with open(path, 'r', encoding='utf-8') as f:
             data = json.load(f)
-        return {bid: Translation.from_dict(t) for bid, t in data.items()}
+        if not isinstance(data, dict):
+            return {}
+        return {
+            bid: Translation.from_dict(t)
+            for bid, t in data.items()
+            if isinstance(t, (dict, str))
+        }
     except json.JSONDecodeError:
         return {}
 

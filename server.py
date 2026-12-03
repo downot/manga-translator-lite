@@ -458,6 +458,15 @@ class EditorHandler(http.server.BaseHTTPRequestHandler):
                                 continue
                             if not isinstance(data, dict):
                                 continue
+                            if f.name.endswith(".layout.json"):
+                                blocks_map = data.get("blocks") if isinstance(data.get("blocks"), dict) else data
+                                removed = [bid for bid in block_ids if bid in blocks_map]
+                                if removed:
+                                    for bid in removed:
+                                        blocks_map.pop(bid, None)
+                                    with open(f, "w", encoding="utf-8") as fh:
+                                        json.dump(data, fh, ensure_ascii=False, indent=2)
+                                continue
                             removed = [bid for bid in block_ids if bid in data]
                             if removed:
                                 for bid in removed:

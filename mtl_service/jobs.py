@@ -556,6 +556,12 @@ class MTLPipelineBackend(PipelineBackend):
             trans_file = task_dir / "translations" / f"{target_lang}.json"
             if trans_file.is_file():
                 trans_file.unlink()
+            layout_file = task_dir / "translations" / f"{target_lang}.layout.json"
+            if layout_file.is_file():
+                layout_file.unlink()
+            reviewed_file = task_dir / "translations" / f"{target_lang}.reviewed"
+            if reviewed_file.is_file():
+                reviewed_file.unlink()
 
         res: Dict[str, Any] = {"restarted": True, "target_lang": target_lang}
         res["extract"] = self.extract(

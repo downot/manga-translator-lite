@@ -929,3 +929,78 @@ def test_auto_glossary_extraction_and_boundary_matching(tmp_path) -> None:
     assert len(violations) == 1
     assert violations[0][0] == "p0000_b000"
     assert "爱丽丝" in violations[0][3]
+
+
+def test_retranslate_with_layout_json_does_not_fail_on_version_int(tmp_path):
+    """Re-extracting / remapping a task that already has ``translations/CHS.layout.json``
+    must not treat the layout file as a translation map (which used to fail with
+    ``'int' object has no attribute 'get'`` on ``{"version": 1, "blocks": ...}``)."""
+    from manga_translator_lite.pipeline.schema import (
+        Block,
+        Page,
+        Translation,
+        Workspace,
+        load_layout_overrides,
+        load_translations,
+        save_layout_overrides,
+        save_translations,
+    )
+    from manga_translator_lite.pipeline.extract import (
+        _list_translation_langs,
+        _merge_task_translations,
+        _remap_translation_keys,
+    )
+
+    old_page = Page(
+        index=0,
+        name="0000.png",
+        original="0000.png",
+        size=(200, 200),
+        clean="clean/0000.png",
+        blocks=[
+            Block(
+                id="p0001_b000",
+                text="こんにちは",
+                bbox=[10, 10, 80, 40],
+                polygon=[[10, 10], [90, 10], [90, 50], [10, 50]],
+                lines=[],
+            )
+        ],
+    )
+    new_page = Page(
+        index=0,
+        name="0000.png",
+        original="0000.png",
+        size=(200, 200),
+        clean="clean/0000.png",
+        blocks=[
+            Block(
+                id="p0000_b000",
+                text="こんにちは",
+                bbox=[10, 10, 80, 40],
+                polygon=[[10, 10], [90, 10], [90, 50], [10, 50]],
+                lines=[],
+            )
+        ],
+    )
+    ws = Workspace(root=str(tmp_path), target_lang="CHS", task_name="t1", pages=[new_page])
+    save_translations(str(tmp_path), "CHS", {"p0001_b000": Translation(text="你好", edited=True)})
+    save_layout_overrides(str(tmp_path), "CHS", {"p0001_b000": {"bbox": [12, 14, 80, 40], "fixed_region": True}})
+
+    # Also drop a hidden temp file to ensure dotfiles are ignored.
+    (tmp_path / "translations" / ".CHS.json.tmp.123").write_text('{"version": 1}', encoding="utf-8")
+
+    assert _list_translation_langs(str(tmp_path / "translations")) == ["CHS"]
+
+    # 1. _remap_translation_keys (triggered on resume when block IDs normalize)
+    _remap_translation_keys(ws, {"p0001_b000": "p0000_b000"})
+    assert load_translations(str(tmp_path), "CHS")["p0000_b000"].text == "你好"
+    assert load_layout_overrides(str(tmp_path), "CHS")["p0000_b000"]["bbox"] == [12, 14, 80, 40]
+    assert not (tmp_path / "translations" / "CHS.layout.json.json").exists()
+
+    # 2. _merge_task_translations (triggered on extract --overwrite / restart keep_edited=True)
+    save_translations(str(tmp_path), "CHS", {"p0001_b000": Translation(text="你好", edited=True)})
+    save_layout_overrides(str(tmp_path), "CHS", {"p0001_b000": {"bbox": [20, 22, 80, 40], "fixed_region": True}})
+    _merge_task_translations(ws, {"0000.png": old_page})
+    assert load_translations(str(tmp_path), "CHS")["p0000_b000"].text == "你好"
+    assert load_layout_overrides(str(tmp_path), "CHS")["p0000_b000"]["bbox"] == [20, 22, 80, 40]

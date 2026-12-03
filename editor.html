@@ -3757,7 +3757,7 @@
                     // Merge translations
                     if (transDir) {
                         for await (const entry of transDir.values()) {
-                            if (entry.kind === 'file' && entry.name.endsWith('.json')) {
+                            if (entry.kind === 'file' && entry.name.endsWith('.json') && !entry.name.endsWith('.layout.json') && !entry.name.startsWith('.')) {
                                 const lang = entry.name.replace('.json', '');
                                 if (!mergedTranslations[lang]) mergedTranslations[lang] = {};
 
@@ -5145,14 +5145,17 @@
                     try {
                         const transDir = await storage.currentTask.handle.getDirectoryHandle('translations');
                         for await (const entry of transDir.values()) {
-                            if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue;
+                            if (entry.kind !== 'file' || !entry.name.endsWith('.json') || entry.name.startsWith('.')) continue;
                             let obj;
                             try {
                                 const txt = await (await entry.getFile()).text();
                                 obj = txt ? JSON.parse(txt) : {};
                             } catch (e) { continue; }
                             let changed = false;
-                            idsToRemove.forEach(id => { if (id in obj) { delete obj[id]; changed = true; } });
+                            const targetMap = (entry.name.endsWith('.layout.json') && obj && typeof obj.blocks === 'object' && obj.blocks !== null)
+                                ? obj.blocks
+                                : obj;
+                            idsToRemove.forEach(id => { if (id in targetMap) { delete targetMap[id]; changed = true; } });
                             if (changed) {
                                 const w = await entry.createWritable();
                                 await w.write(JSON.stringify(obj, null, 2));

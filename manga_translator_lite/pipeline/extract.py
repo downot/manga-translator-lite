@@ -658,39 +658,66 @@ def _migrate_manual_layout(workspace: Workspace, existing_pages: Dict[str, Page]
     return migrated
 
 
+def _list_translation_langs(trans_dir: str) -> List[str]:
+    """Return sorted language codes present in ``translations/`` (ignoring ``*.layout.json`` and dotfiles)."""
+    langs: set[str] = set()
+    for f in os.listdir(trans_dir):
+        if f.startswith('.'):
+            continue
+        if f.endswith('.layout.json'):
+            code = f[:-len('.layout.json')]
+            if code:
+                langs.add(code)
+        elif f.endswith('.json'):
+            code = f[:-len('.json')]
+            if code:
+                langs.add(code)
+    return sorted(langs)
+
+
 def _merge_task_translations(workspace: Workspace, existing_pages: Dict[str, Page]) -> None:
-    """Merge existing translations into the newly extracted workspace based on spatial IoU."""
+    """Merge existing translations (and per-language layout overrides) into the newly extracted workspace based on spatial IoU."""
     trans_dir = get_translations_dir(workspace.root)
     if not os.path.isdir(trans_dir):
         return
-        
-    langs = [f[:-5] for f in os.listdir(trans_dir) if f.endswith('.json')]
+
+    langs = _list_translation_langs(trans_dir)
     if not langs:
         return
-        
+
     logger.info(f"[task: {workspace.task_name}] Merging translations for: {', '.join(langs)}")
-    
+
     for lang in langs:
         old_trans = load_translations(workspace.root, lang)
+        old_layout = load_layout_overrides(workspace.root, lang)
         new_trans = {}
-        
+        new_layout = {}
+
         for new_p in workspace.pages:
             fname = os.path.basename(new_p.original)
             if fname in existing_pages:
                 old_p = existing_pages[fname]
                 for new_b in new_p.blocks:
-                    # Manually added blocks keep their stable id → carry translation by id.
+                    # Manually added blocks keep their stable id → carry translation & layout by id.
                     if getattr(new_b, 'user_added', False):
                         if new_b.id in old_trans:
                             new_trans[new_b.id] = old_trans[new_b.id]
+                        if new_b.id in old_layout:
+                            new_layout[new_b.id] = old_layout[new_b.id]
                         continue
                     best_iou, best_old_b = _best_old_block(new_b, old_p)
                     best_old_b_id = best_old_b.id if best_old_b else None
 
-                    if best_iou > 0.3 and best_old_b_id in old_trans:
-                        new_trans[new_b.id] = old_trans[best_old_b_id]
+                    if best_iou > 0.3 and best_old_b_id:
+                        if best_old_b_id in old_trans:
+                            new_trans[new_b.id] = old_trans[best_old_b_id]
+                        if best_old_b_id in old_layout:
+                            new_layout[new_b.id] = old_layout[best_old_b_id]
 
-        save_translations(workspace.root, lang, new_trans)
+        if old_trans or os.path.isfile(os.path.join(trans_dir, f"{lang}.json")):
+            save_translations(workspace.root, lang, new_trans)
+        if old_layout:
+            save_layout_overrides(workspace.root, lang, new_layout)
 
 
 def _reinsert_user_blocks(workspace: Workspace, existing_pages: Dict[str, Page]) -> int:
@@ -738,15 +765,11 @@ def _remap_translation_keys(workspace: Workspace, id_map: Dict[str, str]) -> Non
     trans_dir = get_translations_dir(workspace.root)
     if not os.path.isdir(trans_dir):
         return
-    for f in os.listdir(trans_dir):
-        if not f.endswith('.json'):
-            continue
-        lang = f[:-5]
+    for lang in _list_translation_langs(trans_dir):
         trans = load_translations(workspace.root, lang)
-        if not trans:
-            continue
-        remapped = {id_map.get(k, k): v for k, v in trans.items()}
-        save_translations(workspace.root, lang, remapped)
+        if trans:
+            remapped = {id_map.get(k, k): v for k, v in trans.items()}
+            save_translations(workspace.root, lang, remapped)
         layout = load_layout_overrides(workspace.root, lang)
         if layout:
             save_layout_overrides(workspace.root, lang, {id_map.get(k, k): v for k, v in layout.items()})
